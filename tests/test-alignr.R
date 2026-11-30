@@ -9,6 +9,7 @@ suppressPackageStartupMessages({
   library(ggplot2)
 })
 source("R/render.R")
+source("R/fonts.R")
 source("R/docs.R")
 source("R/tracked_files.R")
 source("R/annotate.R")
@@ -21,6 +22,7 @@ source("R/oauth.R")
 source("R/handoff.R")
 source("R/store.R")
 source("R/storage_proxy.R")
+source("R/render_plan.R")
 
 passed <- 0L
 failed <- 0L
@@ -114,6 +116,122 @@ check("unparsable code is a reason, not an error", grepl("doesn't parse", align_
 check("empty-argument calls like x[, 1] don't trip the walker",
       isTRUE(align_capture_session('p <- ggplot(t5_df[, 1:2], aes(x, y)) + geom_point()')$found))
 
+# ── Session dependency manifest (DS-1035) ───────────────────────────────────
+# Shapes, never values: what a figure read from the session, for the card a
+# collaborator sees when they can't draw it.
+assign("t6_df", data.frame(a = 1:5, b = letters[1:5], c = 0.5), envir = globalenv())
+assign("t6_cut", 2.5, envir = globalenv())
+assign("t6_secret", "do-not-travel", envir = globalenv())
+man <- align_session_manifest('p <- ggplot(t6_df, aes(a, c)) + geom_point() + geom_hline(yintercept = t6_cut)')
+man_names <- vapply(man$objects, function(o) o$name, character(1))
+check("manifest names the session objects the code reads", setequal(man_names, c("t6_df", "t6_cut")))
+man_df <- man$objects[[which(man_names == "t6_df")]]
+check("manifest records a data frame's class, dims and columns",
+      identical(man_df$class, "data.frame") && man_df$rows == 5 && man_df$cols == 3 && identical(unlist(man_df$columns), c("a", "b", "c")))
+check("manifest records a size", is.numeric(man_df$bytes) && man_df$bytes > 0)
+check("manifest names the packages", "ggplot2" %in% unlist(man$packages))
+check("manifest never carries values",
+      !grepl("do-not-travel|0.5", jsonlite::toJSON(align_session_manifest('p <- ggplot(t6_df, aes(a, c)) + geom_point() + labs(title = t6_secret)'), auto_unbox = TRUE)))
+check("a successful render reports the manifest as deps",
+      { r <- align_render_svg('ggplot(t6_df, aes(a, c)) + geom_point()'); is.null(r$error) && "t6_df" %in% vapply(r$deps$objects, function(o) o$name, character(1)) })
+check("a failed render reports no deps", is.null(align_render_svg('stop("x")')$deps))
+rm("t6_df", "t6_cut", "t6_secret", envir = globalenv())
+
+# ── Render contract in the live session (DS-1031) ───────────────────────────
+# The pane sends @align/core's render plan; inputs come from this side's
+# byte cache by (document, hash), workbooks inline. A scratch cache dir keeps
+# the user's real one out of it.
+Sys.setenv(R_USER_CACHE_DIR = file.path(tempdir(), "rc-cache"))
+rc_csv <- "x,y\n1,2\n2,4\n3,9\n"
+rc_hash <- .align_sha256_hex(charToRaw(rc_csv))
+rc_rds_path <- tempfile(fileext = ".rds"); saveRDS(data.frame(k = 1:3), rc_rds_path)
+rc_rds_b64 <- gsub("[\r\n]", "", jsonlite::base64_enc(readBin(rc_rds_path, "raw", file.size(rc_rds_path))))
+rc_rds_hash <- .align_sha256_hex(charToRaw(rc_rds_b64))
+rc_plan <- list(
+  contract = 1L, language = "r", figureDir = "viz-fig-rc",
+  canvas = list(widthInches = 5, heightInches = 4, fontScale = 1),
+  blobs = list(
+    list(kind = "input", id = "in0", name = "counts.csv", hash = rc_hash, encoding = "text", source = 0L),
+    list(kind = "input", id = "in1", name = "k.rds", hash = rc_rds_hash, encoding = "base64", source = 1L)
+  ),
+  files = list(
+    list(path = "counts.csv", blob = "in0", role = "input"),
+    list(path = "demo-data/counts.csv", blob = "in0", role = "alias", aliasOf = "counts.csv"),
+    list(path = "k.rds", blob = "in1", role = "input")
+  ),
+  variables = list(
+    list(name = "csv_data__counts", kind = "text", blob = "in0"),
+    list(name = "rds_data__k", kind = "path", blob = "in1")
+  ),
+  session = NULL, missing = list()
+)
+rc_setup <- list(plan = rc_plan, inline = list(), docId = "docRC1", level = "document")
+rc_code <- 'd <- read.csv("counts.csv"); d2 <- read.csv("demo-data/counts.csv"); k <- readRDS(rds_data__k)
+stopifnot(nrow(d) == 3, identical(d, d2), identical(read.csv(text = csv_data__counts), d), nrow(k) == 3)
+p <- ggplot(d, aes(x, y)) + geom_point()'
+rc_wd <- getwd()
+rc_need <- align_render_svg(rc_code, setup = rc_setup)
+check("render plan: an empty cache answers need with both input blobs, running nothing",
+      setequal(unlist(rc_need$need), c("in0", "in1")) && is.null(rc_need$svg))
+check("cache put refuses content whose SHA-256 isn't its hash",
+      is.character(align_data_cache_put("docRC1", rc_hash, "tampered", "document")$error))
+check("cache put refuses a path-like document id", is.character(align_data_cache_put("../x", rc_hash, rc_csv)$error))
+check("cache put stores csv and rds", isTRUE(align_data_cache_put("docRC1", rc_hash, rc_csv, "document")$ok) &&
+      isTRUE(align_data_cache_put("docRC1", rc_rds_hash, rc_rds_b64, "document")$ok))
+rc_crlf <- "x,y  \r\n1,2\r\n\r\n"
+rc_norm_hash <- .align_sha256_hex(charToRaw("x,y\n1,2"))
+check("cache put accepts Align's normalised identity hash for text (CRLF, trailing blanks)",
+      isTRUE(align_data_cache_put("docRC9", rc_norm_hash, rc_crlf, "document")$ok) &&
+      identical(align_data_cache_get("docRC9", rc_norm_hash)$content, rc_crlf))
+invisible(align_data_cache_remove("docRC9", list(rc_norm_hash)))
+check("cache get is per document (DS-908 H90)", identical(align_data_cache_get("docRC1", rc_hash)$content, rc_csv) &&
+      is.null(align_data_cache_get("docOther", rc_hash)$content))
+rc_ok <- align_render_svg(rc_code, setup = rc_setup)
+check("render plan: counts.csv, its demo-data/ alias, csv_data__ and rds_data__ all reach the code",
+      is.null(rc_ok$error) && grepl("<svg", rc_ok$svg, fixed = TRUE))
+check("render plan: the working directory is restored", identical(getwd(), rc_wd))
+check("render plan: the figure directory is deleted afterwards",
+      !dir.exists(file.path(tempdir(), "align-render", "viz-fig-rc")))
+check("render plan: no data variable leaks into globalenv()",
+      !exists("csv_data__counts", envir = globalenv(), inherits = FALSE))
+rc_err <- align_render_svg('stop("rc boom")', setup = rc_setup)
+check("render plan: wd restored and dir deleted after an error too",
+      identical(rc_err$error, "rc boom") && identical(getwd(), rc_wd) && !dir.exists(file.path(tempdir(), "align-render", "viz-fig-rc")))
+rc_missing <- rc_plan; rc_missing$missing <- list("a.csv", "b.csv")
+check("render plan: missing files fail with the contract's exact message",
+      identical(align_render_svg("p <- 1", setup = list(plan = rc_missing))$error, "Cannot render: missing content for files: a.csv, b.csv"))
+rc_future <- rc_plan; rc_future$contract <- 99L
+check("render plan: an unknown contract is refused", grepl("newer Align R package", align_render_svg("p <- 1", setup = list(plan = rc_future))$error))
+rc_inline <- rc_setup; rc_inline$docId <- NULL; rc_inline$inline <- list(in0 = rc_csv, in1 = rc_rds_b64)
+check("render plan: inline input blobs need no cache", is.null(align_render_svg(rc_code, setup = rc_inline)$error))
+rc_noinputs <- list(plan = rc_plan)
+rc_noinputs$plan$blobs <- list(); rc_noinputs$plan$files <- list(); rc_noinputs$plan$variables <- list()
+rc_wd_expected <- rc_wd
+check("render plan without files keeps getwd()",
+      is.null(align_render_svg('stopifnot(identical(getwd(), rc_wd_expected)); p <- ggplot(mtcars, aes(wt, mpg)) + geom_point()', setup = rc_noinputs)$error))
+rc_list <- align_data_cache_list()
+check("cache list reports both files with sizes and the document's level",
+      length(rc_list$entries) == 2 && any(vapply(rc_list$docs, function(d) identical(d$level, "document") && is.numeric(d$lastOpenedAt), logical(1))))
+invisible(align_data_cache_remove("docRC1", list(rc_hash, rc_rds_hash)))
+check("cache remove deletes the files and the empty document folder", length(align_data_cache_list()$entries) == 0)
+if (requireNamespace("readxl", quietly = TRUE)) {
+  # A workbook rebuilt by the page arrives inline as base64; here a real one
+  # stands in (readxl ships example workbooks).
+  rc_xlsx <- system.file("extdata", "datasets.xlsx", package = "readxl")
+  rc_wb_b64 <- gsub("[\r\n]", "", jsonlite::base64_enc(readBin(rc_xlsx, "raw", file.size(rc_xlsx))))
+  rc_sheet_csv <- "a,b\n1,2\n"
+  # Assigned, not modifyList()ed: modifyList merges unnamed lists by position.
+  rc_wb_plan <- rc_plan
+  rc_wb_plan$blobs <- list(list(kind = "input", id = "in0", name = "datasets (mtcars).xlsx", encoding = "text", source = 0L),
+                           list(kind = "workbook", id = "wb0", fileName = "datasets.xlsx", sheets = list(list(name = "mtcars", blob = "in0"))))
+  rc_wb_plan$files <- list(list(path = "datasets.xlsx", blob = "wb0", role = "workbook"))
+  rc_wb_plan$variables <- list(list(name = "csv_data__datasets_mtcars", kind = "text", blob = "in0"))
+  rc_wb <- align_render_svg('d <- readxl::read_xlsx("datasets.xlsx", sheet = "mtcars"); p <- ggplot(d, aes(wt, mpg)) + geom_point()',
+                            setup = list(plan = rc_wb_plan, inline = list(in0 = rc_sheet_csv, wb0 = rc_wb_b64)))
+  if (!is.null(rc_wb$error)) message("  workbook error: ", rc_wb$error)
+  check("render plan: an inline workbook is mounted and read_xlsx reads its sheet", is.null(rc_wb$error) && grepl("<svg", rc_wb$svg, fixed = TRUE))
+}
+
 # ── HTTP round-trip ──────────────────────────────────────────────────────────
 www <- file.path(tempdir(), "align-test-www")
 dir.create(www, showWarnings = FALSE)
@@ -183,6 +301,21 @@ rr <- post_json("/render", list(code = 'p <- ggplot(t1_session_df, aes(a, a)) + 
 check("POST /render round-trips session data to SVG", is.null(rr$error) && grepl("<svg", rr$svg, fixed = TRUE))
 re <- post_json("/render", list(code = 'stop("http boom")'))
 check("POST /render returns error as JSON data", identical(re$error, "http boom"))
+# DS-1031: the render plan and the data cache over HTTP.
+hp_put <- post_json("/data-cache/put", list(docId = "docRC2", hash = rc_hash, content = rc_csv, level = "document"))
+check("POST /data-cache/put stores a file", isTRUE(hp_put$ok))
+hp_plan <- rc_plan
+hp_plan$blobs <- list(rc_plan$blobs[[1]]); hp_plan$files <- rc_plan$files[1:2]; hp_plan$variables <- list(rc_plan$variables[[1]])
+hp_r <- post_json("/render", list(code = 'd <- read.csv("demo-data/counts.csv"); p <- ggplot(d, aes(x, y)) + geom_point()',
+                                  widthInches = 5, heightInches = 4, fontScale = 1,
+                                  setup = list(plan = hp_plan, inline = setNames(list(), character()), docId = "docRC2", level = "document")))
+check("POST /render with a plan mounts the cached counts.csv", is.null(hp_r$error) && grepl("<svg", hp_r$svg, fixed = TRUE))
+hp_list <- jsonlite::fromJSON(http_get("/data-cache/list"), simplifyVector = FALSE)
+check("GET /data-cache/list lists the file", any(vapply(hp_list$entries, function(e) identical(e$hash, rc_hash), logical(1))))
+hp_get <- jsonlite::fromJSON(http_get(paste0("/data-cache/get?docId=docRC2&hash=", rc_hash)))
+check("GET /data-cache/get returns the stored string", identical(hp_get$content, rc_csv))
+invisible(post_json("/data-cache/remove", list(docId = "docRC2", hashes = list(rc_hash))))
+check("POST /data-cache/remove empties it", is.null(jsonlite::fromJSON(http_get(paste0("/data-cache/get?docId=docRC2&hash=", rc_hash)))$content))
 hc <- post_json("/handoff/capture", list(code = 'p <- ggplot(t1_session_df, aes(a, a)) + geom_point()'))
 check("POST /handoff/capture returns the session slice as JSON", isTRUE(hc$found) && "t1_session_df" %in% unlist(hc$objects) && nzchar(hc$contentBase64))
 # DS-908 hardening H40/H41: /open-web opens only the configured Align
@@ -747,6 +880,30 @@ check("install: valid package names pass",
 check("install: paths, URLs, vectors and odd names are refused",
       !any(vapply(c("../x", "/tmp/pkg.tar.gz", "https://evil.example/p.tar.gz", "pkg.", "1pkg", "a", "a b", "a;b", ""), .align_valid_package_name, logical(1))) &&
       !.align_valid_package_name(c("ggplot2", "dplyr")) && !.align_valid_package_name(NA_character_))
+
+# ── DS-1184: Align's shipped fonts in local R ──────────────────────────────
+check("fonts: no bundle is an error the render path turns into a note",
+      inherits(tryCatch(.align_register_shipped_fonts(""), error = function(e) e), "error") &&
+      inherits(tryCatch(.align_register_shipped_fonts(tempdir()), error = function(e) e), "error"))
+local({
+  bundle <- normalizePath("inst/www/fonts", mustWork = FALSE)
+  if (!file.exists(file.path(bundle, "manifest.json"))) {
+    cat("skip - fonts: no built pane bundle (npm run build --workspace=@align/rstudio-host)\n")
+    return()
+  }
+  uf <- .align_register_shipped_fonts(bundle)
+  check("fonts: stand-ins map R's generics and the Microsoft names like WebR",
+        all(c("sans", "serif", "mono", "Arial", "Helvetica", "Times New Roman", "Courier New") %in% names(uf)) &&
+        identical(uf$sans$plain$alias, "Arial") && identical(uf$Helvetica$bold$alias, "Helvetica") &&
+        file.exists(uf$serif$italic$file))
+  get_svg <- svglite::svgstring(width = 4, height = 3, user_fonts = uf)
+  print(ggplot(mtcars, aes(wt, mpg)) + geom_point() + labs(title = "x") +
+          theme(plot.title = element_text(family = "EB Garamond"), axis.title = element_text(family = "sans")))
+  grDevices::dev.off()
+  s <- paste(get_svg(), collapse = "")
+  check("fonts: a shipped family the computer lacks is named, not matched to a fallback",
+        grepl('font-family: "EB Garamond"', s, fixed = TRUE) && grepl('font-family: "Arial"', s, fixed = TRUE))
+})
 
 cat(sprintf("\n%d passed, %d failed\n", passed, failed))
 if (failed > 0) quit(status = 1)

@@ -1,0 +1,157 @@
+{
+ "version": 1,
+ "families": [
+  {
+   "family": "Arial",
+   "category": "sans",
+   "standIn": "Arimo",
+   "aliases": [
+    "Helvetica"
+   ],
+   "faces": {
+    "plain": "croscore/Arimo-normal-400.ttf",
+    "bold": "croscore/Arimo-normal-700.ttf",
+    "italic": "croscore/Arimo-italic-400.ttf",
+    "bolditalic": "croscore/Arimo-italic-700.ttf"
+   }
+  },
+  {
+   "family": "Times New Roman",
+   "category": "serif",
+   "standIn": "Tinos",
+   "aliases": [
+    "Times"
+   ],
+   "faces": {
+    "plain": "croscore/Tinos-normal-400.ttf",
+    "bold": "croscore/Tinos-normal-700.ttf",
+    "italic": "croscore/Tinos-italic-400.ttf",
+    "bolditalic": "croscore/Tinos-italic-700.ttf"
+   }
+  },
+  {
+   "family": "Courier New",
+   "category": "mono",
+   "standIn": "Cousine",
+   "aliases": [
+    "Courier"
+   ],
+   "faces": {
+    "plain": "croscore/Cousine-normal-400.ttf",
+    "bold": "croscore/Cousine-normal-700.ttf",
+    "italic": "croscore/Cousine-italic-400.ttf",
+    "bolditalic": "croscore/Cousine-italic-700.ttf"
+   }
+  },
+  {
+   "family": "Inter",
+   "category": "sans",
+   "aliases": [],
+   "faces": {
+    "plain": "inter/Inter-normal-400.ttf",
+    "bold": "inter/Inter-normal-700.ttf",
+    "italic": "inter/Inter-italic-400.ttf",
+    "bolditalic": "inter/Inter-italic-700.ttf"
+   }
+  },
+  {
+   "family": "Roboto",
+   "category": "sans",
+   "aliases": [],
+   "faces": {
+    "plain": "roboto/Roboto-normal-400.ttf",
+    "bold": "roboto/Roboto-normal-700.ttf",
+    "italic": "roboto/Roboto-italic-400.ttf",
+    "bolditalic": "roboto/Roboto-italic-700.ttf"
+   }
+  },
+  {
+   "family": "Open Sans",
+   "category": "sans",
+   "aliases": [],
+   "faces": {
+    "plain": "open-sans/OpenSans-normal-400.ttf",
+    "bold": "open-sans/OpenSans-normal-700.ttf",
+    "italic": "open-sans/OpenSans-italic-400.ttf",
+    "bolditalic": "open-sans/OpenSans-italic-700.ttf"
+   }
+  },
+  {
+   "family": "Lato",
+   "category": "sans",
+   "aliases": [],
+   "faces": {
+    "plain": "lato/Lato-normal-400.ttf",
+    "bold": "lato/Lato-normal-700.ttf",
+    "italic": "lato/Lato-italic-400.ttf",
+    "bolditalic": "lato/Lato-italic-700.ttf"
+   }
+  },
+  {
+   "family": "IBM Plex Sans",
+   "category": "sans",
+   "aliases": [],
+   "faces": {
+    "plain": "ibm-plex-sans/IBMPlexSans-normal-400.ttf",
+    "bold": "ibm-plex-sans/IBMPlexSans-normal-700.ttf",
+    "italic": "ibm-plex-sans/IBMPlexSans-italic-400.ttf",
+    "bolditalic": "ibm-plex-sans/IBMPlexSans-italic-700.ttf"
+   }
+  },
+  {
+   "family": "Source Serif 4",
+   "category": "serif",
+   "aliases": [],
+   "faces": {
+    "plain": "source-serif-4/SourceSerif4-normal-400.ttf",
+    "bold": "source-serif-4/SourceSerif4-normal-700.ttf",
+    "italic": "source-serif-4/SourceSerif4-italic-400.ttf",
+    "bolditalic": "source-serif-4/SourceSerif4-italic-700.ttf"
+   }
+  },
+  {
+   "family": "Merriweather",
+   "category": "serif",
+   "aliases": [],
+   "faces": {
+    "plain": "merriweather/Merriweather-normal-400.ttf",
+    "bold": "merriweather/Merriweather-normal-700.ttf",
+    "italic": "merriweather/Merriweather-italic-400.ttf",
+    "bolditalic": "merriweather/Merriweather-italic-700.ttf"
+   }
+  },
+  {
+   "family": "EB Garamond",
+   "category": "serif",
+   "aliases": [],
+   "faces": {
+    "plain": "eb-garamond/EBGaramond-normal-400.ttf",
+    "bold": "eb-garamond/EBGaramond-normal-700.ttf",
+    "italic": "eb-garamond/EBGaramond-italic-400.ttf",
+    "bolditalic": "eb-garamond/EBGaramond-italic-700.ttf"
+   }
+  },
+  {
+   "family": "IBM Plex Mono",
+   "category": "mono",
+   "aliases": [],
+   "faces": {
+    "plain": "ibm-plex-mono/IBMPlexMono-normal-400.ttf",
+    "bold": "ibm-plex-mono/IBMPlexMono-normal-700.ttf",
+    "italic": "ibm-plex-mono/IBMPlexMono-italic-400.ttf",
+    "bolditalic": "ibm-plex-mono/IBMPlexMono-italic-700.ttf"
+   }
+  },
+  {
+   "family": "JetBrains Mono",
+   "category": "mono",
+   "aliases": [],
+   "faces": {
+    "plain": "jetbrains-mono/JetBrainsMono-normal-400.ttf",
+    "bold": "jetbrains-mono/JetBrainsMono-normal-700.ttf",
+    "italic": "jetbrains-mono/JetBrainsMono-italic-400.ttf",
+    "bolditalic": "jetbrains-mono/JetBrainsMono-italic-700.ttf"
+   }
+  }
+ ]
+}

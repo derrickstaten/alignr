@@ -23,10 +23,10 @@
   )
 }
 
-.align_read_body <- function(req) {
+.align_read_body <- function(req, simplify = TRUE) {
   raw <- req$rook.input$read()
   if (length(raw) == 0) return(list())
-  jsonlite::fromJSON(rawToChar(raw), simplifyVector = TRUE)
+  jsonlite::fromJSON(rawToChar(raw), simplifyVector = simplify)
 }
 
 #' Minimal application/x-www-form-urlencoded query-string parser — httpuv
@@ -124,13 +124,32 @@
         return(.align_json(align_preview_session_data(utils::URLdecode(sub("^/var/", "", path)))))
       }
       if (method == "POST" && path == "/render") {
-        b <- .align_read_body(req)
+        # Unsimplified (DS-1031): the render plan's arrays of objects must
+        # stay lists, not become data frames.
+        b <- .align_read_body(req, simplify = FALSE)
         return(.align_json(align_render_svg(
           code = b$code,
           width_inches = if (is.null(b$widthInches)) 6 else as.numeric(b$widthInches),
           height_inches = if (is.null(b$heightInches)) 4 else as.numeric(b$heightInches),
-          font_scale = if (is.null(b$fontScale)) 1 else as.numeric(b$fontScale)
+          font_scale = if (is.null(b$fontScale)) 1 else as.numeric(b$fontScale),
+          setup = b$setup
         )))
+      }
+      # ── Data byte cache (DS-1031, render_plan.R) ─────────────────────────
+      if (method == "GET" && path == "/data-cache/get") {
+        qs <- .align_parse_query(req$QUERY_STRING)
+        return(.align_json(align_data_cache_get(qs$docId, qs$hash)))
+      }
+      if (method == "POST" && path == "/data-cache/put") {
+        b <- .align_read_body(req)
+        return(.align_json(align_data_cache_put(b$docId, b$hash, b$content, b$level)))
+      }
+      if (method == "GET" && path == "/data-cache/list") {
+        return(.align_json(align_data_cache_list()))
+      }
+      if (method == "POST" && path == "/data-cache/remove") {
+        b <- .align_read_body(req)
+        return(.align_json(align_data_cache_remove(b$docId, b$hashes)))
       }
       if (method == "GET" && path == "/doc/list") {
         # wd rides along (DS-390): the Open menu shows WHICH directory the

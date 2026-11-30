@@ -18,8 +18,12 @@
 #'   (ggplot object, grob, or zero-arg function).
 #' @param width_inches,height_inches Device size in inches.
 #' @param font_scale Exposed to user code as `font_scale`, same as the web app.
+#' @param setup The render plan request (DS-1031, render_plan.R): `plan`,
+#'   `inline` blobs, `docId`, `level`. NULL renders the bare code, as before.
 #' @return list(svg = <string>|NULL, error = <string>|NULL) — errors are data,
-#'   never conditions, so the HTTP layer can pass them straight through.
+#'   never conditions, so the HTTP layer can pass them straight through. With
+#'   `setup`, possibly list(need = <blob ids>): the byte cache lacks those
+#'   inputs and nothing ran.
 #' Plot-like values the dispatch will draw — kept identical to
 #' lib/webr-render.ts's .align_renderable so a figure renders the same in the
 #' plugin and on the web.
@@ -31,7 +35,23 @@
   )
 }
 
-align_render_svg <- function(code, width_inches = 6, height_inches = 4, font_scale = 1) {
+align_render_svg <- function(code, width_inches = 6, height_inches = 4, font_scale = 1, setup = NULL) {
+  # DS-1031: the figure's inputs, mounted from its render plan. A figure
+  # with files runs in its own directory (the contract's working directory)
+  # and that directory is deleted afterwards; one with none runs in the
+  # user's working directory exactly as before, so a script figure reading
+  # its project's files by relative path keeps working.
+  prepared <- list(dir = NULL, variables = list())
+  if (!is.null(setup)) {
+    prepared <- tryCatch(.align_prepare_render(setup), error = function(e) list(error = conditionMessage(e)))
+    if (!is.null(prepared$error)) return(list(svg = NULL, error = prepared$error))
+    if (!is.null(prepared$need)) return(list(svg = NULL, error = NULL, need = as.list(prepared$need)))
+    if (!is.null(prepared$dir)) {
+      old_wd <- setwd(prepared$dir)
+      fig_dir <- prepared$dir
+      on.exit({ setwd(old_wd); unlink(fig_dir, recursive = TRUE) }, add = TRUE)
+    }
+  }
   devices_before <- grDevices::dev.cur()
   # File-backed svglite rather than svgstring(): svglite 2.2.1's svgstring
   # content reader SEGFAULTS when the device closes with zero pages drawn
@@ -40,7 +60,8 @@ align_render_svg <- function(code, width_inches = 6, height_inches = 4, font_sca
   # "nothing drawn" is just a missing file we can turn into a clean error.
   tmp <- tempfile(fileext = ".svg")
   on.exit(unlink(tmp), add = TRUE)
-  svglite::svglite(tmp, width = width_inches, height = height_inches)
+  # DS-1184: Align's shipped fonts, as the web's WebR has them (R/fonts.R).
+  svglite::svglite(tmp, width = width_inches, height = height_inches, user_fonts = .align_plugin_fonts())
   # DS-1032: code that ends in ggsave("figure.svg") / svg() + dev.off()
   # draws nothing on Align's device, only into its own file. The web sweeps
   # its mount directory for such a file (lib/webr-render.ts, ALI-236); here
@@ -52,6 +73,9 @@ align_render_svg <- function(code, width_inches = 6, height_inches = 4, font_sca
   tryCatch({
     env <- new.env(parent = globalenv())
     env$font_scale <- font_scale
+    # DS-1031: csv_data__x / rds_data__x in the render's own environment,
+    # never globalenv(), so the user's session is left as it was.
+    for (nm in names(prepared$variables)) assign(nm, prepared$variables[[nm]], envir = env)
     # Expression by expression, keeping the last value: a script figure
     # usually ENDS with its plot (`ggplot(df, ...) + geom_point()`) rather
     # than assigning it to `p`, and that region must render the same as it
@@ -90,13 +114,23 @@ align_render_svg <- function(code, width_inches = 6, height_inches = 4, font_sca
     written <- .align_svg_written_since(svg_before)
     if (length(written) == 1) {
       svg <- paste(readLines(written, warn = FALSE), collapse = "\n")
-      return(list(svg = paste(as.character(svg), collapse = ""), error = NULL))
+      return(.align_with_deps(list(svg = paste(as.character(svg), collapse = ""), error = NULL), code))
     }
     return(list(svg = NULL, error = "The code ran but didn't draw anything — end it with the plot, or assign the plot (ggplot, grob, or function) to `p`."))
   }
   svg <- paste(readLines(tmp, warn = FALSE), collapse = "\n")
   # Coerce defensively to a length-1 string (spike guard; see header).
-  list(svg = paste(as.character(svg), collapse = ""), error = NULL)
+  .align_with_deps(list(svg = paste(as.character(svg), collapse = ""), error = NULL), code)
+}
+
+# DS-1035: a successful render also reports what the code read from the
+# session (handoff.R's align_session_manifest — shapes, never values), so
+# the page can record it on the figure for collaborators who can't draw it.
+# Best effort: a manifest that fails to build never fails the render.
+.align_with_deps <- function(result, code) {
+  deps <- tryCatch(align_session_manifest(code), error = function(e) NULL)
+  if (!is.null(deps)) result$deps <- deps
+  result
 }
 
 # The .svg files in the working directory and their modification times

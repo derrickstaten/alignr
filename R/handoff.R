@@ -17,11 +17,12 @@
 .ALIGN_BASE_PKGS <- c("base", "stats", "utils", "graphics", "grDevices", "methods", "datasets")
 
 # Ceilings. A single object over the first is almost certainly not something
-# the user meant to ship in a document; the second is @align/core's
-# DOC_EMBED_MAX_BYTES — a bigger blob would be refused at save time anyway, so
-# refuse here with a reason the user can read instead.
+# the user meant to ship in a document; the second is @align/core's input
+# ceiling (INPUT_FILE_MAX_BYTES = DOC_EMBED_MAX_BYTES, 20 MB since DS-678;
+# this said 5 MB until DS-1031) — a bigger capture would be refused as an
+# input anyway, so refuse here with a reason the user can read instead.
 .ALIGN_CAPTURE_OBJECT_MAX <- 50 * 1024^2
-.ALIGN_CAPTURE_TOTAL_MAX <- 5 * 1024^2
+.ALIGN_CAPTURE_TOTAL_MAX <- 20 * 1024^2
 
 #' Symbols an expression reads without defining.
 #'
@@ -130,7 +131,7 @@ align_capture_session <- function(code) {
   if (bytes > .ALIGN_CAPTURE_TOTAL_MAX) {
     return(list(
       found = FALSE,
-      reason = sprintf("The session objects this figure needs come to %.1f MB; a document can carry 5 MB.", bytes / 1024^2),
+      reason = sprintf("The session objects this figure needs come to %.1f MB; a document can carry 20 MB.", bytes / 1024^2),
       objects = as.list(names(objects)), packages = as.list(packages), skipped = skipped
     ))
   }
@@ -143,4 +144,64 @@ align_capture_session <- function(code) {
     packages = as.list(packages),
     skipped = skipped
   )
+}
+
+#' What `code` reads from the live session, as a manifest (DS-1035).
+#'
+#' The same walk as `align_capture_session` — the code's free symbols that
+#' are bound in globalenv(), followed through user-defined helpers, plus the
+#' attached packages its other symbols come from — but recording only each
+#' object's shape: class, rows x columns (or length), column names, size in
+#' memory. NEVER a value: this travels to the document at every data setting
+#' (like an input's column names), so collaborators who can't draw the
+#' figure see exactly what it needs ("Uses `df` (data.frame, 1.2M x 14) from
+#' Alice's R session"). Called after every successful render in the session,
+#' so it is cheap: no serialisation.
+#'
+#' @param code R source of one figure.
+#' @return list(objects = list of list(name, class, rows?, cols?, length?,
+#'   columns?, columnsTruncated?, bytes?), packages = chr list), or NULL when
+#'   the code doesn't parse.
+align_session_manifest <- function(code) {
+  exprs <- tryCatch(parse(text = code, keep.source = FALSE), error = function(e) NULL)
+  if (is.null(exprs)) return(NULL)
+  objects <- list()
+  external <- character()
+  seen <- character()
+  queue <- .align_free_symbols(exprs)
+  while (length(queue)) {
+    s <- queue[1]
+    queue <- queue[-1]
+    if (s %in% seen) next
+    seen <- c(seen, s)
+    if (!exists(s, envir = globalenv(), inherits = FALSE)) {
+      external <- c(external, s)
+      next
+    }
+    obj <- get(s, envir = globalenv(), inherits = FALSE)
+    objects[[length(objects) + 1]] <- .align_object_shape(s, obj)
+    if (is.function(obj) && !is.primitive(obj)) {
+      queue <- c(queue, setdiff(.align_free_symbols(body(obj)), names(formals(obj))))
+    }
+  }
+  list(objects = objects, packages = as.list(.align_symbol_packages(external)))
+}
+
+#' One object's shape for the manifest (DS-1035): never its values.
+.align_object_shape <- function(name, obj) {
+  out <- list(name = name, class = as.character(class(obj))[1])
+  if (is.data.frame(obj) || is.matrix(obj)) {
+    out$rows <- nrow(obj)
+    out$cols <- ncol(obj)
+    cols <- colnames(obj)
+    if (length(cols)) {
+      out$columns <- as.list(utils::head(as.character(cols), 40))
+      if (length(cols) > 40) out$columnsTruncated <- TRUE
+    }
+  } else if (is.atomic(obj) || is.list(obj)) {
+    out$length <- length(obj)
+  }
+  size <- tryCatch(as.numeric(utils::object.size(obj)), error = function(e) NA_real_)
+  if (!is.na(size)) out$bytes <- size
+  out
 }
