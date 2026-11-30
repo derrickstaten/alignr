@@ -209,6 +209,26 @@ rc_noinputs$plan$blobs <- list(); rc_noinputs$plan$files <- list(); rc_noinputs$
 rc_wd_expected <- rc_wd
 check("render plan without files keeps getwd()",
       is.null(align_render_svg('stopifnot(identical(getwd(), rc_wd_expected)); p <- ggplot(mtcars, aes(wt, mpg)) + geom_point()', setup = rc_noinputs)$error))
+# DS-1274: a figure with inputs runs in its own folder, so a project file read
+# by relative path isn't there; the error names the file and the fix.
+rc_proj <- file.path(tempdir(), "rc-project"); dir.create(rc_proj, showWarnings = FALSE)
+writeLines("k,label\n1,a\n", file.path(rc_proj, "lookup.csv"))
+rc_home <- setwd(rc_proj)
+rc_lookup_code <- 'd <- read.csv("counts.csv"); l <- read.csv("lookup.csv"); p <- ggplot(d, aes(x, y)) + geom_point()'
+rc_hint <- suppressWarnings(align_render_svg(rc_lookup_code, setup = rc_inline))
+check("DS-1274: a figure with inputs reading a project file says where it is and how to read it",
+      identical(rc_hint$error, 'lookup.csv is in your project folder, but figures with input files run in their own folder. Read it with here::here("lookup.csv"), or add it as an input. (cannot open the connection)') &&
+      identical(normalizePath(getwd()), normalizePath(rc_proj)))
+rc_absent <- suppressWarnings(align_render_svg('d <- read.csv("counts.csv"); l <- read.csv("nowhere.csv"); p <- 1', setup = rc_inline))
+check("DS-1274: a file that isn't in the project folder either keeps R's own error",
+      identical(rc_absent$error, "cannot open the connection"))
+check("DS-1274: readr's own wording (the name in the error, no warning) gets the hint too",
+      startsWith(.align_project_file_hint("'lookup.csv' does not exist in current working directory ('/tmp/align-render/f').",
+                                          character(), rc_proj, tempfile()), "lookup.csv is in your project folder"))
+check("DS-1274: other errors are untouched", identical(align_render_svg('stop("lookup.csv")', setup = rc_inline)$error, "lookup.csv"))
+check("DS-1274: a figure without inputs still reads the project file by relative path",
+      is.null(align_render_svg('l <- read.csv("lookup.csv"); stopifnot(nrow(l) == 1); p <- ggplot(mtcars, aes(wt, mpg)) + geom_point()', setup = rc_noinputs)$error))
+setwd(rc_home)
 rc_list <- align_data_cache_list()
 check("cache list reports both files with sizes and the document's level",
       length(rc_list$entries) == 2 && any(vapply(rc_list$docs, function(d) identical(d$level, "document") && is.numeric(d$lastOpenedAt), logical(1))))
@@ -896,6 +916,10 @@ local({
         all(c("sans", "serif", "mono", "Arial", "Helvetica", "Times New Roman", "Courier New") %in% names(uf)) &&
         identical(uf$sans$plain$alias, "Arial") && identical(uf$Helvetica$bold$alias, "Helvetica") &&
         file.exists(uf$serif$italic$file))
+  check("fonts: open families measure with the shipped file even where the computer has its own (DS-1263)",
+        all(c("EB Garamond", "Merriweather", "Roboto") %in% names(uf)) &&
+        identical(uf$Merriweather$bold$alias, "Merriweather") &&
+        startsWith(normalizePath(uf$Merriweather$bold$file), bundle))
   get_svg <- svglite::svgstring(width = 4, height = 3, user_fonts = uf)
   print(ggplot(mtcars, aes(wt, mpg)) + geom_point() + labs(title = "x") +
           theme(plot.title = element_text(family = "EB Garamond"), axis.title = element_text(family = "sans")))

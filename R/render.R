@@ -42,6 +42,7 @@ align_render_svg <- function(code, width_inches = 6, height_inches = 4, font_sca
   # user's working directory exactly as before, so a script figure reading
   # its project's files by relative path keeps working.
   prepared <- list(dir = NULL, variables = list())
+  old_wd <- NULL
   if (!is.null(setup)) {
     prepared <- tryCatch(.align_prepare_render(setup), error = function(e) list(error = conditionMessage(e)))
     if (!is.null(prepared$error)) return(list(svg = NULL, error = prepared$error))
@@ -70,7 +71,11 @@ align_render_svg <- function(code, width_inches = 6, height_inches = 4, font_sca
   svg_before <- .align_svg_snapshot()
   ok <- TRUE
   err <- NULL
-  tryCatch({
+  # DS-1274: warnings are noted (not silenced) so a failed file open can be
+  # traced to the file's name — R's own error only says "cannot open the
+  # connection".
+  render_warnings <- character()
+  tryCatch(withCallingHandlers({
     env <- new.env(parent = globalenv())
     env$font_scale <- font_scale
     # DS-1031: csv_data__x / rds_data__x in the render's own environment,
@@ -100,14 +105,18 @@ align_render_svg <- function(code, width_inches = 6, height_inches = 4, font_sca
       }
     }
     .align_render(env$p)
-  }, error = function(e) {
+  }, warning = function(w) {
+    render_warnings <<- c(render_warnings, conditionMessage(w))
+  }), error = function(e) {
     ok <<- FALSE
     err <<- conditionMessage(e)
   })
   # Unconditional close: runs on success AND failure (see header).
   grDevices::dev.off()
   stopifnot(grDevices::dev.cur() == devices_before)
-  if (!ok) return(list(svg = NULL, error = err))
+  # DS-1274: a figure with input files runs in its own folder; when it
+  # failed opening a file that is in the person's working directory, say so.
+  if (!ok) return(list(svg = NULL, error = .align_project_file_hint(err, render_warnings, old_wd, prepared$dir)))
   # svglite leaves an empty file, not a missing one, when nothing was drawn
   # — that used to come back as an empty SVG with no error at all.
   if (!file.exists(tmp) || file.size(tmp) == 0) {

@@ -14,8 +14,11 @@
 # nothing is downloaded here; R registers those files once per session:
 #
 #  - open families (Inter, EB Garamond, ...) via systemfonts::register_font(),
-#    under their own names, only where the computer has no font of that name
-#    (an installed copy wins, and register_font refuses an existing name);
+#    under their own names, where the computer has no font of that name
+#    (register_font refuses an existing name), and in svglite `user_fonts`
+#    under their own names, so a render measures with the shipped file even
+#    where the computer has its own copy (DS-1263: an installed Merriweather
+#    measured differently from the web's, 12.6% of ink different);
 #  - the stand-ins (Arial, Times New Roman, Courier New, their aliases and
 #    R's sans/serif/mono generics) as svglite `user_fonts`: measured with the
 #    metric-identical Croscore file, written under the name the code used,
@@ -84,12 +87,19 @@
       next
     }
     if (is.null(fam$standIn)) {
-      if (fam$family %in% existing) next
-      tryCatch(
-        systemfonts::register_font(fam$family, plain = files[["plain"]], bold = files[["bold"]],
-                                   italic = files[["italic"]], bolditalic = files[["bolditalic"]]),
-        error = function(e) .align_fonts_note(paste(fam$family, conditionMessage(e)))
-      )
+      if (!(fam$family %in% existing)) {
+        tryCatch(
+          systemfonts::register_font(fam$family, plain = files[["plain"]], bold = files[["bold"]],
+                                     italic = files[["italic"]], bolditalic = files[["bolditalic"]]),
+          error = function(e) .align_fonts_note(paste(fam$family, conditionMessage(e)))
+        )
+      }
+      # DS-1263: svglite measures with the shipped file even when the
+      # computer has its own copy (an installed Merriweather or Roboto of
+      # another version), as WebR does; the SVG keeps the family's name.
+      spec <- lapply(faces, function(k) list(alias = fam$family, file = files[[k]]))
+      names(spec) <- faces
+      user_fonts[[fam$family]] <- spec
     } else {
       # R's generic draws with the Microsoft name (WebR's standInNames), each
       # Microsoft name and alias keeps its own name in the SVG.

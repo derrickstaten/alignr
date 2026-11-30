@@ -1,6 +1,6 @@
 Package: alignr
 Title: Align Figure Layout for RStudio and Positron
-Version: 2026.11.30
+Version: 2026.11.30.1
 Authors@R: c(
     person("Derrick", "Staten", role = c("aut", "cre"), email = "statenderrick@gmail.com"),
     person("Align", role = "cph"))

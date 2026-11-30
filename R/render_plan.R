@@ -230,3 +230,43 @@ align_data_cache_remove <- function(doc_id, hashes) {
   }
   list(dir = dir, variables = variables)
 }
+
+#' The error a figure with input files shows when its code opened a project
+#' file by relative path (DS-1274, option 1A of the DS-1031 decision page).
+#'
+#' Such a figure runs in its own folder (`tempdir()/align-render/<figure>`),
+#' so a file sitting in the person's working directory isn't found, and R
+#' only says "cannot open the connection" (the file's name is in a warning).
+#' The rule stays; the error now says what happened and how to fix it. The
+#' names come from the error and the warnings the render raised, and only
+#' from messages about opening a file (so `object 'x' not found` never
+#' names a file); a name counts only when it is relative, missing from the
+#' figure folder and present in the original working directory, so any
+#' other failure keeps its own message.
+#'
+#' @param err The render's error message.
+#' @param warnings Warning messages raised while the code ran.
+#' @param orig_wd The working directory before the render switched to `fig_dir`.
+#' @param fig_dir The figure's own folder (its working directory while it ran).
+#' @return The friendly message, with the original error after it in
+#'   parentheses, or `err` unchanged.
+.align_project_file_hint <- function(err, warnings, orig_wd, fig_dir) {
+  if (!is.character(err) || length(err) != 1 || is.null(orig_wd) || is.null(fig_dir)) return(err)
+  msgs <- c(err, unlist(warnings))
+  msgs <- msgs[grepl("cannot open|does not exist|No such file|non-readable", msgs, ignore.case = TRUE)]
+  quoted <- "['‘`\"]([^'‘’`\"]+)['’`\"]"
+  for (m in msgs) {
+    hits <- regmatches(m, gregexpr(quoted, m, perl = TRUE))[[1]]
+    for (h in hits) {
+      name <- substr(h, 2, nchar(h) - 1)
+      if (!nzchar(name) || grepl("^(/|~|[A-Za-z]:|\\\\)", name)) next
+      if (file.exists(file.path(fig_dir, name))) next
+      if (!utils::file_test("-f", file.path(orig_wd, name))) next
+      return(sprintf(
+        "%s is in your project folder, but figures with input files run in their own folder. Read it with here::here(\"%s\"), or add it as an input. (%s)",
+        name, name, err
+      ))
+    }
+  }
+  err
+}
